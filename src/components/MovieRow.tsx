@@ -1,20 +1,53 @@
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useRef, useState } from "react";
-import { Movie } from "@/lib/tmdb";
+import { ChevronLeft, ChevronRight, RefreshCw } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import type { Movie } from "@/types/movie";
 import MovieCard from "./MovieCard";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
 
 interface MovieRowProps {
   title: string;
+  subtitle?: string;
   movies: Movie[];
   isLoading?: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
+  emptyMessage?: string;
+  initialVisibleCount?: number;
   onMovieClick?: (movie: Movie) => void;
 }
 
-const MovieRow = ({ title, movies, isLoading, onMovieClick }: MovieRowProps) => {
+const MovieRow = ({
+  title,
+  subtitle,
+  movies,
+  isLoading,
+  isError,
+  onRetry,
+  emptyMessage,
+  initialVisibleCount = 12,
+  onMovieClick,
+}: MovieRowProps) => {
   const rowRef = useRef<HTMLDivElement>(null);
   const [showLeftArrow, setShowLeftArrow] = useState(false);
   const [showRightArrow, setShowRightArrow] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(initialVisibleCount);
+
+  // Deduplicate movies by id to prevent duplicate cards
+  const uniqueMovies = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Movie[] = [];
+    for (const m of movies || []) {
+      if (!seen.has(m.id)) {
+        seen.add(m.id);
+        out.push(m);
+      }
+    }
+    return out;
+  }, [movies]);
+
+  const displayedMovies = uniqueMovies.slice(0, visibleCount);
+  const hasMore = uniqueMovies.length > visibleCount;
 
   const scroll = (direction: "left" | "right") => {
     if (!rowRef.current) return;
@@ -50,17 +83,64 @@ const MovieRow = ({ title, movies, isLoading, onMovieClick }: MovieRowProps) => 
     );
   }
 
-  if (!movies?.length) return null;
+  if (isError) {
+    return (
+      <div className="mb-8 px-4 md:px-8">
+        <h2 className="text-xl md:text-2xl font-bold font-display text-foreground mb-3">
+          {title}
+        </h2>
+        <div className="rounded-xl border border-white/10 bg-card/60 p-4 flex items-center justify-between gap-4">
+          <p className="text-sm text-muted-foreground">Unable to load recommendations right now.</p>
+          {onRetry && (
+            <Button variant="outline" size="sm" onClick={onRetry} className="gap-2">
+              <RefreshCw className="w-4 h-4" />
+              Retry
+            </Button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!uniqueMovies.length) {
+    if (!emptyMessage) return null;
+    return (
+      <div className="mb-8 px-4 md:px-8">
+        <h2 className="text-xl md:text-2xl font-bold font-display text-foreground mb-3">
+          {title}
+        </h2>
+        <div className="rounded-xl border border-white/10 bg-card/40 p-4 text-sm text-muted-foreground">
+          {emptyMessage}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mb-8 group/row relative">
-      <h2 className="text-xl md:text-2xl font-bold font-display text-foreground mb-4 px-4 md:px-8">
-        {title}
-      </h2>
-      
+      <div className="flex items-baseline justify-between mb-4 px-4 md:px-8">
+        <div>
+          <h2 className="text-xl md:text-2xl font-bold font-display text-foreground">
+            {title}
+          </h2>
+          {subtitle && <p className="text-xs text-muted-foreground mt-0.5">{subtitle}</p>}
+        </div>
+        {hasMore && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setVisibleCount((prev) => prev + 12)}
+            className="text-xs text-muted-foreground hover:text-foreground"
+          >
+            Load more ({uniqueMovies.length - visibleCount})
+          </Button>
+        )}
+      </div>
+
       {/* Left scroll button */}
       <button
         onClick={() => scroll("left")}
+        aria-label={`Scroll ${title} left`}
         className={cn(
           "absolute left-0 top-1/2 -translate-y-1/2 z-10 w-12 h-full bg-gradient-to-r from-background to-transparent flex items-center justify-start pl-2 transition-opacity duration-300",
           showLeftArrow ? "opacity-100" : "opacity-0 pointer-events-none"
@@ -77,7 +157,7 @@ const MovieRow = ({ title, movies, isLoading, onMovieClick }: MovieRowProps) => 
         onScroll={handleScroll}
         className="flex gap-3 px-4 md:px-8 overflow-x-auto scrollbar-hide scroll-smooth"
       >
-        {movies.map((movie) => (
+        {displayedMovies.map((movie) => (
           <MovieCard
             key={movie.id}
             movie={movie}
@@ -89,6 +169,7 @@ const MovieRow = ({ title, movies, isLoading, onMovieClick }: MovieRowProps) => 
       {/* Right scroll button */}
       <button
         onClick={() => scroll("right")}
+        aria-label={`Scroll ${title} right`}
         className={cn(
           "absolute right-0 top-1/2 -translate-y-1/2 z-10 w-12 h-full bg-gradient-to-l from-background to-transparent flex items-center justify-end pr-2 transition-opacity duration-300",
           showRightArrow ? "opacity-100" : "opacity-0 pointer-events-none"

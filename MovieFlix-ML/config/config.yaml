@@ -1,0 +1,14 @@
+# Core filesystem paths and project configuration
+project_name: movieflix-ml
+version: 1.0.0
+
+paths:
+  raw_data_dir: datasets/raw
+  processed_data_dir: datasets/processed
+  external_data_dir: datasets/external
+  models_dir: models
+  artifacts_dir: artifacts
+  evaluation_dir: evaluation
+  logs_dir: logs
+  registry_dir: models/registry
+  feature_store_dir: datasets/feature_store

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { Search, X, Film, Tv, Loader2 } from "lucide-react";
-import { useSearch } from "@/hooks/useTMDB";
-import { Movie, getImageUrl } from "@/lib/tmdb";
+import { useSearch } from "@/hooks/useCatalog";
+import type { Movie } from "@/types/movie";
 import { cn } from "@/lib/utils";
 
 interface SearchBarProps {
@@ -107,8 +107,8 @@ const SearchBar = ({ onMovieSelect, variant = "home", className }: SearchBarProp
                   {/* Thumbnail */}
                   <div className="w-12 h-16 rounded-md overflow-hidden flex-shrink-0 bg-muted">
                     <img
-                      src={getImageUrl(movie.poster_path, "w200")}
-                      alt={movie.title || movie.name}
+                      src={movie.posterUrl || "/placeholder.svg"}
+                      alt={movie.title}
                       className="w-full h-full object-cover"
                       loading="lazy"
                     />
@@ -117,19 +117,19 @@ const SearchBar = ({ onMovieSelect, variant = "home", className }: SearchBarProp
                   {/* Info */}
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      {movie.media_type === "tv" ? (
+                      {movie.mediaType === "tv" ? (
                         <Tv className="w-4 h-4 text-primary flex-shrink-0" />
                       ) : (
                         <Film className="w-4 h-4 text-primary flex-shrink-0" />
                       )}
                       <h4 className="font-medium text-foreground truncate group-hover:text-primary transition-colors">
-                        {movie.title || movie.name}
+                        {movie.title}
                       </h4>
                     </div>
                     <p className="text-sm text-muted-foreground mt-1">
-                      {(movie.release_date || movie.first_air_date)?.split("-")[0] || "N/A"}
-                      {movie.vote_average > 0 && (
-                        <span className="ml-2">⭐ {movie.vote_average.toFixed(1)}</span>
+                      {movie.releaseDate?.split("-")[0] || "N/A"}
+                      {movie.rating !== null && movie.rating > 0 && (
+                        <span className="ml-2">⭐ {movie.rating.toFixed(1)}</span>
                       )}
                     </p>
                   </div>

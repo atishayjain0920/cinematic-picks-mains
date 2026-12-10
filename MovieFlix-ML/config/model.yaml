@@ -1,0 +1,23 @@
+# Model hyperparameters
+content:
+  max_features: 120000
+  min_df: 2
+  max_df: 0.95
+  ngram_range: [1, 2]
+  n_neighbors: 31
+  metric: cosine
+  algorithm: brute
+
+collaborative:
+  n_components: 32
+  random_state: 42
+
+hybrid_weights:
+  content_weight: 0.35
+  collaborative_weight: 0.45
+  popularity_weight: 0.10
+  freshness_weight: 0.10
+
+popular:
+  vote_weight: 0.5
+  rating_count_weight: 0.5

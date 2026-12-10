@@ -6,8 +6,8 @@ import SearchBar from "@/components/SearchBar";
 import MovieCarousel from "@/components/MovieCarousel";
 import MovieModal from "@/components/MovieModal";
 import { Button } from "@/components/ui/button";
-import { useTrending } from "@/hooks/useTMDB";
-import { Movie } from "@/lib/tmdb";
+import { useTrending } from "@/hooks/useCatalog";
+import type { Movie } from "@/types/movie";
 
 const Landing = () => {
   const navigate = useNavigate();
@@ -66,6 +66,13 @@ const Landing = () => {
 
       {/* Movie modal */}
       <MovieModal movie={selectedMovie} onClose={() => setSelectedMovie(null)} onMovieSelect={setSelectedMovie} />
+
+      {/* Provider Attribution Footer */}
+      <footer className="relative z-10 border-t border-white/10 py-6 px-6 text-center text-xs text-muted-foreground">
+        <p>
+          MovieFlix — Powered by MovieFlix ML. This product uses the TMDB API but is not endorsed or certified by TMDB.
+        </p>
+      </footer>
     </div>
   );
 };

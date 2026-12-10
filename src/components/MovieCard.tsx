@@ -1,5 +1,5 @@
 import { Star, Play, Info } from "lucide-react";
-import { Movie, getImageUrl } from "@/lib/tmdb";
+import type { Movie } from "@/types/movie";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
@@ -14,9 +14,9 @@ const MovieCard = ({ movie, onClick, className, size = "md" }: MovieCardProps) =
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
 
-  const title = movie.title || movie.name || "Untitled";
-  const year = (movie.release_date || movie.first_air_date)?.split("-")[0] || "";
-  const rating = movie.vote_average?.toFixed(1) || "N/A";
+  const title = movie.title || "Untitled";
+  const year = movie.releaseDate?.split("-")[0] || "";
+  const rating = movie.rating ? movie.rating.toFixed(1) : "N/A";
 
   const sizeClasses = {
     sm: "w-32 h-48",
@@ -40,7 +40,7 @@ const MovieCard = ({ movie, onClick, className, size = "md" }: MovieCardProps) =
 
       {/* Poster image */}
       <img
-        src={imageError ? "/placeholder.svg" : getImageUrl(movie.poster_path, "w500")}
+        src={imageError || !movie.posterUrl ? "/placeholder.svg" : movie.posterUrl}
         alt={title}
         className={cn(
           "w-full h-full object-cover transition-all duration-500",
@@ -83,9 +83,9 @@ const MovieCard = ({ movie, onClick, className, size = "md" }: MovieCardProps) =
       </div>
 
       {/* Media type badge */}
-      {movie.media_type && (
+      {movie.mediaType && (
         <div className="absolute top-2 left-2 bg-primary/90 backdrop-blur-sm px-2 py-0.5 rounded text-xs font-medium text-primary-foreground uppercase">
-          {movie.media_type === "tv" ? "TV" : "Movie"}
+          {movie.mediaType === "tv" ? "TV" : "Movie"}
         </div>
       )}
     </div>

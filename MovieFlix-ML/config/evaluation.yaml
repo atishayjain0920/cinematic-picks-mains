@@ -1,0 +1,14 @@
+# Offline evaluation thresholds and parameters
+sample_size: 100
+k: 10
+candidate_multiplier: 8
+
+metrics:
+  - precision_at_k
+  - recall_at_k
+  - map_at_k
+  - mrr_at_k
+  - ndcg_at_k
+  - coverage
+  - novelty
+  - diversity

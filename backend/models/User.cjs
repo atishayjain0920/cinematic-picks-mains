@@ -42,6 +42,20 @@ const authEventSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const recommendationFeedbackSchema = new mongoose.Schema(
+  {
+    tmdbId: { type: Number, required: true },
+    action: {
+      type: String,
+      enum: ['like', 'dislike', 'not_interested', 'watched', 'watchlist'],
+      required: true,
+    },
+    mlEventType: { type: String, enum: ['click', 'rating', 'view', 'dismiss', 'impression'], required: true },
+    createdAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
@@ -56,6 +70,7 @@ const userSchema = new mongoose.Schema(
     authEvents: { type: [authEventSchema], default: [] },
     favorites: { type: [favoriteSchema], default: [] },
     watchHistory: { type: [historySchema], default: [] },
+    recommendationFeedback: { type: [recommendationFeedbackSchema], default: [] },
     settings: { type: settingsSchema, default: () => ({}) },
   },
   { timestamps: true }

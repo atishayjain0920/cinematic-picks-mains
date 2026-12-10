@@ -1,0 +1,9 @@
+# Training parameters and streaming limits
+ratings_chunk_size: 1000000
+tmdb_chunk_size: 100000
+tags_chunk_size: 250000
+max_ratings_interactions: null
+random_state: 42
+max_tags_per_movie: 25
+memory_downcast: true
+validate_on_load: true

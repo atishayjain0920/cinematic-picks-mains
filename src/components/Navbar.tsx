@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Film, Home, Tv, Flame, Search } from "lucide-react";
 import SearchBar from "./SearchBar";
 import ProfileDropdown from "./ProfileDropdown";
-import { Movie } from "@/lib/tmdb";
+import type { Movie } from "@/types/movie";
 import { cn } from "@/lib/utils";
 
 interface NavbarProps {

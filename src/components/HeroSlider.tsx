@@ -1,66 +1,94 @@
-import { useState, useEffect } from "react";
-import { ChevronLeft, ChevronRight, Play, Info, Star } from "lucide-react";
-import { Movie, getImageUrl } from "@/lib/tmdb";
+import { useState, useEffect, useCallback } from "react";
+import { ChevronLeft, ChevronRight, Play, Info, Star, RefreshCw } from "lucide-react";
+import type { Movie } from "@/types/movie";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 interface HeroSliderProps {
   movies: Movie[];
+  isLoading?: boolean;
+  isError?: boolean;
+  onRetry?: () => void;
   onMovieClick?: (movie: Movie) => void;
 }
 
-const HeroSlider = ({ movies, onMovieClick }: HeroSliderProps) => {
+const HeroSlider = ({ movies, isLoading, isError, onRetry, onMovieClick }: HeroSliderProps) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isTransitioning, setIsTransitioning] = useState(false);
 
-  const displayMovies = movies.slice(0, 5);
+  const displayMovies = (movies || []).slice(0, 5);
+
+  const goToNext = useCallback(() => {
+    if (isTransitioning || displayMovies.length === 0) return;
+    setIsTransitioning(true);
+    setCurrentIndex((prev) => (prev + 1) % displayMovies.length);
+    setTimeout(() => setIsTransitioning(false), 500);
+  }, [isTransitioning, displayMovies.length]);
 
   useEffect(() => {
+    if (displayMovies.length === 0) return;
     const interval = setInterval(() => {
       goToNext();
     }, 6000);
 
     return () => clearInterval(interval);
-  }, [currentIndex, displayMovies.length]);
-
-  const goToNext = () => {
-    if (isTransitioning) return;
-    setIsTransitioning(true);
-    setCurrentIndex((prev) => (prev + 1) % displayMovies.length);
-    setTimeout(() => setIsTransitioning(false), 500);
-  };
+  }, [goToNext, displayMovies.length]);
 
   const goToPrev = () => {
-    if (isTransitioning) return;
+    if (isTransitioning || displayMovies.length === 0) return;
     setIsTransitioning(true);
     setCurrentIndex((prev) => (prev - 1 + displayMovies.length) % displayMovies.length);
     setTimeout(() => setIsTransitioning(false), 500);
   };
 
   if (!displayMovies.length) {
+    if (isLoading) {
+      return (
+        <div className="relative h-[70vh] md:h-[80vh] bg-gradient-to-b from-muted to-background animate-pulse" />
+      );
+    }
     return (
-      <div className="relative h-[70vh] md:h-[80vh] bg-gradient-to-b from-muted to-background animate-pulse" />
+      <div className="relative h-[45vh] md:h-[55vh] bg-gradient-to-b from-card/60 to-background flex items-center justify-center px-4">
+        <div className="text-center max-w-md">
+          <h2 className="text-2xl font-bold font-display text-foreground mb-2">
+            {isError ? "Unable to Load Featured Titles" : "No Featured Titles Available"}
+          </h2>
+          <p className="text-sm text-muted-foreground mb-4">
+            {isError
+              ? "The movie service did not respond in time. You can still browse sections below or retry."
+              : "Check back shortly or browse our recommendations below."}
+          </p>
+          {isError && onRetry && (
+            <Button variant="outline" onClick={onRetry} className="gap-2">
+              <RefreshCw className="w-4 h-4" />
+              Retry
+            </Button>
+          )}
+        </div>
+      </div>
     );
   }
 
-  const currentMovie = displayMovies[currentIndex];
-  const title = currentMovie.title || currentMovie.name || "Untitled";
-  const year = (currentMovie.release_date || currentMovie.first_air_date)?.split("-")[0];
+  const safeIndex = currentIndex % displayMovies.length;
+  const currentMovie = displayMovies[safeIndex];
+  const title = currentMovie.title || "Untitled";
+  const year = currentMovie.releaseDate?.split("-")[0];
+  const ratingText = currentMovie.rating ? currentMovie.rating.toFixed(1) : "N/A";
 
   return (
-    <div className="relative h-[70vh] md:h-[80vh] overflow-hidden">
+    <div className="relative h-[70vh] md:h-[80vh] overflow-hidden group">
       {/* Background images */}
       {displayMovies.map((movie, index) => (
         <div
           key={movie.id}
           className={cn(
             "absolute inset-0 transition-all duration-700 ease-in-out",
-            index === currentIndex ? "opacity-100 scale-100" : "opacity-0 scale-105"
+            index === safeIndex ? "opacity-100 scale-100" : "opacity-0 scale-105"
           )}
         >
           <img
-            src={getImageUrl(movie.backdrop_path, "original")}
-            alt={movie.title || movie.name}
+            src={movie.backdropUrl || movie.posterUrl || "/placeholder.svg"}
+            alt={movie.title}
             className="w-full h-full object-cover"
           />
           {/* Gradient overlays */}
@@ -74,13 +102,13 @@ const HeroSlider = ({ movies, onMovieClick }: HeroSliderProps) => {
       <div className="absolute inset-0 flex items-center">
         <div className="container mx-auto px-4 md:px-8">
           <div
-            key={currentIndex}
+            key={safeIndex}
             className="max-w-2xl animate-slide-up"
           >
             {/* Media type badge */}
-            {currentMovie.media_type && (
+            {currentMovie.mediaType && (
               <span className="inline-block bg-primary/90 text-primary-foreground px-3 py-1 rounded-md text-sm font-medium mb-4 uppercase">
-                {currentMovie.media_type === "tv" ? "TV Series" : "Movie"}
+                {currentMovie.mediaType === "tv" ? "TV Series" : "Movie"}
               </span>
             )}
 
@@ -94,7 +122,7 @@ const HeroSlider = ({ movies, onMovieClick }: HeroSliderProps) => {
               <div className="flex items-center gap-1">
                 <Star className="w-5 h-5 text-yellow-400 fill-yellow-400" />
                 <span className="font-semibold text-foreground">
-                  {currentMovie.vote_average.toFixed(1)}
+                  {ratingText}
                 </span>
               </div>
               {year && <span>{year}</span>}

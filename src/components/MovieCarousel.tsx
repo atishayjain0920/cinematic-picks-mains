@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Movie, getImageUrl } from "@/lib/tmdb";
+import type { Movie } from "@/types/movie";
 import { cn } from "@/lib/utils";
 import { Star } from "lucide-react";
 
@@ -54,8 +54,8 @@ const MovieCarousel = ({ movies, onMovieClick }: MovieCarouselProps) => {
               }}
             >
               <img
-                src={getImageUrl(movie.poster_path, "w300")}
-                alt={movie.title || movie.name}
+                src={movie.posterUrl || "/placeholder.svg"}
+                alt={movie.title}
                 className="w-full h-full object-cover rounded-lg shadow-2xl"
               />
               
@@ -69,11 +69,11 @@ const MovieCarousel = ({ movies, onMovieClick }: MovieCarouselProps) => {
                   <div className="flex items-center gap-1 mb-1">
                     <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
                     <span className="text-sm font-medium text-foreground">
-                      {movie.vote_average.toFixed(1)}
+                      {movie.rating ? movie.rating.toFixed(1) : "N/A"}
                     </span>
                   </div>
                   <h4 className="text-sm font-medium text-foreground truncate">
-                    {movie.title || movie.name}
+                    {movie.title}
                   </h4>
                 </div>
               )}
