@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -87,10 +89,15 @@ def save_content_artifacts(
     return output_paths
 
 
-def load_content_artifacts(paths: ContentModelArtifacts | None = None) -> tuple[pd.DataFrame, TfidfVectorizer, csr_matrix, NearestNeighbors]:
+def load_content_artifacts(
+    paths: ContentModelArtifacts | None = None,
+    *,
+    include_vectorizer: bool = True,
+    reuse_nn_matrix: bool = False,
+) -> tuple[pd.DataFrame, TfidfVectorizer | None, csr_matrix, NearestNeighbors]:
     """Load processed movies and content recommender artifacts."""
     artifact_paths = paths or default_content_artifact_paths()
-    
+
     # Fallback check if parquet exists or legacy pkl
     if artifact_paths.processed_movies_path.exists():
         movies = load_dataframe_parquet(artifact_paths.processed_movies_path)
@@ -98,9 +105,12 @@ def load_content_artifacts(paths: ContentModelArtifacts | None = None) -> tuple[
         legacy_pkl = CONFIG.processed_data_dir / "processed_movies.pkl"
         movies = pd.read_pickle(legacy_pkl)
 
-    vectorizer = load_model_artifact(artifact_paths.vectorizer_path)
-    matrix = load_sparse_matrix(artifact_paths.matrix_path)
+    vectorizer = load_model_artifact(artifact_paths.vectorizer_path) if include_vectorizer else None
     model = load_model_artifact(artifact_paths.nearest_neighbors_path)
+    if reuse_nn_matrix and hasattr(model, "_fit_X"):
+        matrix = model._fit_X
+    else:
+        matrix = load_sparse_matrix(artifact_paths.matrix_path)
     return movies, vectorizer, matrix, model
 
 
@@ -295,13 +305,29 @@ def _min_max_normalize_dict(scores: dict[int, float]) -> dict[int, float]:
     return {k: float((v - min_val) / denom) for k, v in scores.items()}
 
 
+SERVING_MOVIE_COLUMNS: tuple[str, ...] = (
+    "movie_id",
+    "title",
+    "genres",
+    "vote_average",
+    "vote_count",
+    "rating_count",
+    "popularity",
+    "release_year",
+    "release_date",
+)
+
+
 class RecommendationEngine:
     """Extensible Strategy Pattern Recommendation Engine."""
 
-    def __init__(self, *, preload: bool = False) -> None:
+    def __init__(self, *, preload: bool = False, feature_store: Any = None) -> None:
         self.strategies: dict[str, Callable[..., pd.DataFrame]] = {}
         self.cold_start = ColdStartEngine()
-        self._content_cache: tuple[pd.DataFrame, TfidfVectorizer, csr_matrix, NearestNeighbors] | None = None
+        self._load_lock = threading.RLock()
+        self._feature_store = feature_store
+        self._movies_cache: pd.DataFrame | None = None
+        self._content_cache: tuple[pd.DataFrame, TfidfVectorizer | None, csr_matrix, NearestNeighbors] | None = None
         self._movie_id_to_row: dict[int, int] | None = None
         self._movie_ids_arr: np.ndarray | None = None
         self._titles_list: list[str] | None = None
@@ -323,59 +349,94 @@ class RecommendationEngine:
             self._get_hybrid()
             self._get_precomputed_signals()
 
-    def _get_content(self) -> tuple[pd.DataFrame, TfidfVectorizer, csr_matrix, NearestNeighbors]:
-        if self._content_cache is None:
-            self._content_cache = load_content_artifacts()
-            movies = self._content_cache[0]
-            mids = movies["movie_id"].astype(int).to_numpy()
-            self._movie_ids_arr = mids
-            self._titles_list = movies["title"].tolist()
-            self._movie_id_to_row = {int(mid): idx for idx, mid in enumerate(mids)}
-            if "genres" in movies.columns:
-                from utils.preprocessing import normalize_text
-                self._normalized_genres = [normalize_text(g) for g in movies["genres"].fillna("").tolist()]
-            else:
-                self._normalized_genres = [""] * len(mids)
-        return self._content_cache
+    def _get_movies(self) -> pd.DataFrame:
+        """Load and trim processed movies catalog once with thread safety."""
+        with self._load_lock:
+            if self._movies_cache is None:
+                if self._content_cache is not None:
+                    movies = self._content_cache[0]
+                else:
+                    artifact_paths = default_content_artifact_paths()
+                    if artifact_paths.processed_movies_path.exists():
+                        movies = load_dataframe_parquet(artifact_paths.processed_movies_path)
+                    else:
+                        movies = pd.read_pickle(CONFIG.processed_data_dir / "processed_movies.pkl")
+
+                    if self._feature_store is not None:
+                        self._feature_store.hydrate_from_dataframe(movies)
+
+                    keep_cols = [c for c in SERVING_MOVIE_COLUMNS if c in movies.columns]
+                    trimmed = movies[keep_cols].copy()
+                    del movies
+                    gc.collect()
+                    movies = trimmed
+
+                self._movies_cache = movies
+                mids = movies["movie_id"].astype(int).to_numpy()
+                self._movie_ids_arr = mids
+                self._titles_list = movies["title"].tolist()
+                self._movie_id_to_row = {int(mid): idx for idx, mid in enumerate(mids)}
+                if "genres" in movies.columns:
+                    from utils.preprocessing import normalize_text
+                    self._normalized_genres = [normalize_text(g) for g in movies["genres"].fillna("").tolist()]
+                else:
+                    self._normalized_genres = [""] * len(mids)
+            return self._movies_cache
+
+    def _get_content(self) -> tuple[pd.DataFrame, TfidfVectorizer | None, csr_matrix, NearestNeighbors]:
+        with self._load_lock:
+            if self._content_cache is None:
+                movies = self._get_movies()
+                artifact_paths = default_content_artifact_paths()
+                model = load_model_artifact(artifact_paths.nearest_neighbors_path)
+                if hasattr(model, "_fit_X"):
+                    matrix = model._fit_X
+                else:
+                    matrix = load_sparse_matrix(artifact_paths.matrix_path)
+                self._content_cache = (movies, None, matrix, model)
+            return self._content_cache
 
     def _get_movie_row_map(self) -> dict[int, int]:
         if self._movie_id_to_row is None:
-            self._get_content()
+            self._get_movies()
         assert self._movie_id_to_row is not None
         return self._movie_id_to_row
 
     def _get_collab(self) -> CollaborativeModelBundle:
-        if self._collab_cache is None:
-            self._collab_cache = load_collaborative_bundle()
-        return self._collab_cache
+        with self._load_lock:
+            if self._collab_cache is None:
+                self._collab_cache = load_collaborative_bundle(for_inference=True)
+            return self._collab_cache
 
     def _get_hybrid(self) -> Any:
-        if self._hybrid_cache is None:
-            from utils.hybrid import load_hybrid_model
-            self._hybrid_cache = load_hybrid_model()
-        return self._hybrid_cache
+        with self._load_lock:
+            if self._hybrid_cache is None:
+                from utils.hybrid import load_hybrid_model
+                self._hybrid_cache = load_hybrid_model()
+            return self._hybrid_cache
 
     def _get_precomputed_signals(self) -> tuple[pd.Series, pd.Series]:
-        movies, _, _, _ = self._get_content()
-        if self._pop_scores_cache is None or self._fresh_scores_cache is None:
-            from utils.hybrid import freshness_scores, popularity_scores
-            self._pop_scores_cache = popularity_scores(movies)
-            self._fresh_scores_cache = freshness_scores(movies)
-            self._top_pop_positions = np.argsort(self._pop_scores_cache.to_numpy())[::-1]
+        with self._load_lock:
+            movies = self._get_movies()
+            if self._pop_scores_cache is None or self._fresh_scores_cache is None:
+                from utils.hybrid import freshness_scores, popularity_scores
+                self._pop_scores_cache = popularity_scores(movies)
+                self._fresh_scores_cache = freshness_scores(movies)
+                self._top_pop_positions = np.argsort(self._pop_scores_cache.to_numpy())[::-1]
 
-            # Precompute popular & trending & cold-start base arrays once
-            pop_df = recommend_popular(movies, top_n=len(movies))
-            id_to_row = self._get_movie_row_map()
-            self._popular_order = np.array([id_to_row[int(mid)] for mid in pop_df["movie_id"].tolist()], dtype=np.int64)
-            self._popular_scores_arr = np.zeros(len(movies), dtype=np.float64)
-            self._popular_scores_arr[self._popular_order] = pop_df["popularity_score"].to_numpy(dtype=np.float64)
-            self._cold_start_base_scores = self._popular_scores_arr
+                # Precompute popular & trending & cold-start base arrays once
+                pop_df = recommend_popular(movies, top_n=len(movies))
+                id_to_row = self._get_movie_row_map()
+                self._popular_order = np.array([id_to_row[int(mid)] for mid in pop_df["movie_id"].tolist()], dtype=np.int64)
+                self._popular_scores_arr = np.zeros(len(movies), dtype=np.float64)
+                self._popular_scores_arr[self._popular_order] = pop_df["popularity_score"].to_numpy(dtype=np.float64)
+                self._cold_start_base_scores = self._popular_scores_arr
 
-            trend_df = recommend_trending(movies, top_n=len(movies))
-            self._trending_order = np.array([id_to_row[int(mid)] for mid in trend_df["movie_id"].tolist()], dtype=np.int64)
-            self._trending_scores_arr = np.zeros(len(movies), dtype=np.float64)
-            self._trending_scores_arr[self._trending_order] = trend_df["trending_score"].to_numpy(dtype=np.float64)
-        return self._pop_scores_cache, self._fresh_scores_cache
+                trend_df = recommend_trending(movies, top_n=len(movies))
+                self._trending_order = np.array([id_to_row[int(mid)] for mid in trend_df["movie_id"].tolist()], dtype=np.int64)
+                self._trending_scores_arr = np.zeros(len(movies), dtype=np.float64)
+                self._trending_scores_arr[self._trending_order] = trend_df["trending_score"].to_numpy(dtype=np.float64)
+            return self._pop_scores_cache, self._fresh_scores_cache
 
     def _register_default_strategies(self) -> None:
         self.register_strategy("content", self._content_strategy)
@@ -444,7 +505,7 @@ class RecommendationEngine:
         exclude_movie_ids: set[int] | None = None,
         **kwargs: Any,
     ) -> pd.DataFrame:
-        movies, _, _, _ = self._get_content()
+        movies = self._get_movies()
         movie_row_map = self._get_movie_row_map()
         bundle = self._get_collab()
         excluded = exclude_movie_ids or set()
@@ -626,7 +687,7 @@ class RecommendationEngine:
         )
 
     def _future_strategy(self, top_n: int, **kwargs: Any) -> pd.DataFrame:
-        movies, _, _, _ = self._get_content()
+        movies = self._get_movies()
         return recommend_trending(movies, top_n=top_n)
 
 

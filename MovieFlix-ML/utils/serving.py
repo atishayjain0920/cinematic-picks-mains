@@ -20,30 +20,29 @@ class ServingEngine:
     """Production serving engine combining caching, feature store, monitoring, and strategies."""
 
     def __init__(self, *, preload: bool = False) -> None:
-        self.engine = RecommendationEngine(preload=preload)
-        self.cache = RecommendationCache()
+        self.cache = RecommendationCache(max_size=min(CONFIG.cache_max_size, 256))
         self.monitor = ProductionMonitor()
         self.feature_store = FeatureStore()
         self.cold_start = ColdStartEngine()
+        self.engine = RecommendationEngine(preload=False, feature_store=self.feature_store)
         self._hydrated = False
         if preload:
             self.warmup()
 
     def warmup(self) -> None:
-        """Preload model artifacts, precompute signals, and hydrate online FeatureStore."""
-        movies, _, _, _ = self.engine._get_content()
+        """Preload model artifacts, precompute signals, and index online FeatureStore."""
+        self.engine._get_content()
         self.engine._get_collab()
         self.engine._get_hybrid()
         self.engine._get_precomputed_signals()
-        if not self._hydrated:
-            self.feature_store.hydrate_from_dataframe(movies)
-            self._hydrated = True
+        self._hydrated = self.feature_store.is_populated()
 
     def _enrich_records(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Attach online FeatureStore metadata (poster_path, overview, vote_average, release_date, genres)."""
-        if not self._hydrated and self.engine._content_cache is not None:
-            self.feature_store.hydrate_from_dataframe(self.engine._content_cache[0])
-            self._hydrated = True
+        if not self._hydrated:
+            if not self.feature_store.is_populated():
+                self.engine._get_movies()
+            self._hydrated = self.feature_store.is_populated()
         enriched: list[dict[str, Any]] = []
         for rec in records:
             item = dict(rec)

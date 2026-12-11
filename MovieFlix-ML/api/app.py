@@ -24,12 +24,8 @@ model_registry = ModelRegistry()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
-    """Preload ML artifacts and hydrate FeatureStore once at startup."""
-    try:
-        serving_engine.warmup()
-        LOGGER.info("ML ServingEngine warmup complete.")
-    except (FileNotFoundError, RuntimeError, OSError) as err:
-        LOGGER.warning(f"ServingEngine warmup deferred: {err}")
+    """Defer heavy model loading until first request to keep 512 MiB startup lean."""
+    LOGGER.info("ML ServingEngine ready (lazy thread-safe loading enabled).")
     yield
 
 

@@ -176,11 +176,12 @@ def recommend_hybrid(
     user_score_min = 0.0
     user_score_denom = 1.0
     if user_known and user_id is not None:
-        u_idx = collaborative_bundle._get_user_index_map()[int(user_id)]
-        u_vec = collaborative_bundle.user_factors[u_idx]
-        user_means = getattr(collaborative_bundle, "user_means", None)
-        baseline = float(user_means.get(int(user_id), collaborative_bundle.global_mean)) if user_means else 0.0
-        user_vec_scores = baseline + np.dot(collaborative_bundle.movie_factors, u_vec)
+        u_idx = collaborative_bundle._lookup_user_row(int(user_id))
+        if u_idx is not None:
+            u_vec = collaborative_bundle.user_factors[u_idx]
+            mean_val = collaborative_bundle._lookup_user_mean(int(user_id))
+            baseline = mean_val if mean_val is not None else 0.0
+            user_vec_scores = baseline + np.dot(collaborative_bundle.movie_factors, u_vec)
         user_score_min = float(user_vec_scores.min())
         user_score_denom = float(user_vec_scores.max() - user_score_min) or 1.0
 

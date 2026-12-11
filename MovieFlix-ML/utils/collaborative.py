@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,7 +33,7 @@ class CollaborativeArtifacts:
 class CollaborativeModelBundle:
     """Serializable collaborative filtering bundle for training and inference."""
 
-    svd_model: TruncatedSVD
+    svd_model: TruncatedSVD | None
     user_factors: np.ndarray
     movie_factors: np.ndarray
     user_ids: list[int]
@@ -42,6 +43,60 @@ class CollaborativeModelBundle:
     user_means: dict[int, float] | None = None
     _user_index: dict[int, int] | None = field(default=None, init=False, repr=False, compare=False)
     _movie_index: dict[int, int] | None = field(default=None, init=False, repr=False, compare=False)
+    _compact_user_ids: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+    _compact_user_rows: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+    _compact_user_means: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+    _movie_norms: np.ndarray | None = field(default=None, init=False, repr=False, compare=False)
+
+    def compact_for_inference(self) -> None:
+        """Convert large Python user dicts/lists into compact sorted NumPy arrays and drop training SVD."""
+        if getattr(self, "_compact_user_ids", None) is None and self.user_ids:
+            uid_arr = np.asarray(self.user_ids, dtype=np.int64)
+            order = np.argsort(uid_arr, kind="mergesort")
+            self._compact_user_ids = uid_arr[order]
+            self._compact_user_rows = order.astype(np.int32)
+            if self.user_means:
+                means_arr = np.array(
+                    [float(self.user_means.get(int(uid), self.global_mean)) for uid in uid_arr],
+                    dtype=np.float32,
+                )
+                self._compact_user_means = means_arr[order]
+            else:
+                self._compact_user_means = None
+            self.user_ids = []
+            self.user_means = None
+            self._user_index = None
+        self.svd_model = None
+        gc.collect()
+
+    def _lookup_user_row(self, user_id: int) -> int | None:
+        """Return user factor row index using compact binary search when enabled, else O(1) dict."""
+        compact_ids = getattr(self, "_compact_user_ids", None)
+        compact_rows = getattr(self, "_compact_user_rows", None)
+        if compact_ids is not None and compact_rows is not None:
+            uid = int(user_id)
+            pos = int(np.searchsorted(compact_ids, uid))
+            if pos < len(compact_ids) and int(compact_ids[pos]) == uid:
+                return int(compact_rows[pos])
+            return None
+        return self._get_user_index_map().get(int(user_id))
+
+    def _lookup_user_mean(self, user_id: int) -> float | None:
+        """Return user baseline mean if user_means were stored during training."""
+        compact_ids = getattr(self, "_compact_user_ids", None)
+        compact_means = getattr(self, "_compact_user_means", None)
+        if compact_ids is not None:
+            if compact_means is None:
+                return None
+            uid = int(user_id)
+            pos = int(np.searchsorted(compact_ids, uid))
+            if pos < len(compact_ids) and int(compact_ids[pos]) == uid:
+                return float(compact_means[pos])
+            return float(self.global_mean)
+        user_means = getattr(self, "user_means", None)
+        if not user_means:
+            return None
+        return float(user_means.get(int(user_id), self.global_mean))
 
     def _get_user_index_map(self) -> dict[int, int]:
         """Return lazy O(1) user_id -> row index mapping (pickle-safe)."""
@@ -61,29 +116,29 @@ class CollaborativeModelBundle:
 
     def has_user(self, user_id: int) -> bool:
         """Return True if user_id exists in the collaborative model."""
-        return int(user_id) in self._get_user_index_map()
+        return self._lookup_user_row(int(user_id)) is not None
 
     def has_movie(self, movie_id: int) -> bool:
         """Return True if movie_id exists in the collaborative model."""
         return int(movie_id) in self._get_movie_index_map()
 
-    def _get_normalized_movie_factors(self) -> np.ndarray:
-        """Return cached L2-normalized movie factors for fast cosine similarity."""
-        normed = getattr(self, "_normed_movie_factors", None)
-        if normed is None:
-            norms = np.linalg.norm(self.movie_factors, axis=1, keepdims=True)
+    def _get_movie_norms(self) -> np.ndarray:
+        """Return cached 1D L2 norms for movie_factors (avoids duplicating full factor matrix)."""
+        norms = getattr(self, "_movie_norms", None)
+        if norms is None:
+            norms = np.linalg.norm(self.movie_factors, axis=1).astype(np.float32)
             norms[norms == 0] = 1.0
-            normed = (self.movie_factors / norms).astype(np.float32)
-            self._normed_movie_factors = normed
-        return normed
+            self._movie_norms = norms
+        return norms
 
     def movie_similarity_vector(self, movie_id: int) -> np.ndarray | None:
         """Return dense float32 cosine similarity vector across all bundle.movie_ids."""
         index = self._get_movie_index_map().get(int(movie_id))
         if index is None:
             return None
-        normed = self._get_normalized_movie_factors()
-        return (normed @ normed[index]).astype(np.float32)
+        norms = self._get_movie_norms()
+        query_vec = (self.movie_factors[index] / norms[index]).astype(np.float32)
+        return ((self.movie_factors @ query_vec) / norms).astype(np.float32)
 
     def movie_similarity_scores(self, movie_id: int) -> dict[int, float]:
         """Return cosine similarity scores from one movie to all known movies."""
@@ -94,14 +149,14 @@ class CollaborativeModelBundle:
 
     def predict_user_movie_score(self, user_id: int, movie_id: int) -> float:
         """Predict user-item rating affinity score in [0.5, 5.0]."""
-        u_idx = self._get_user_index_map().get(int(user_id))
+        u_idx = self._lookup_user_row(int(user_id))
         m_idx = self._get_movie_index_map().get(int(movie_id))
         if u_idx is None or m_idx is None:
             return float(self.global_mean)
         u_vec = self.user_factors[u_idx]
         m_vec = self.movie_factors[m_idx]
-        user_means = getattr(self, "user_means", None)
-        baseline = float(user_means.get(int(user_id), self.global_mean)) if user_means else 0.0
+        mean_val = self._lookup_user_mean(int(user_id))
+        baseline = mean_val if mean_val is not None else 0.0
         score = baseline + float(np.dot(u_vec, m_vec))
         return float(np.clip(score, 0.5, 5.0))
 
@@ -111,12 +166,12 @@ class CollaborativeModelBundle:
         movie_ids: Sequence[int] | None = None,
     ) -> dict[int, float]:
         """Predict user affinity scores across all or selected known movies."""
-        u_idx = self._get_user_index_map().get(int(user_id))
+        u_idx = self._lookup_user_row(int(user_id))
         if u_idx is None:
             return {}
         u_vec = self.user_factors[u_idx]
-        user_means = getattr(self, "user_means", None)
-        baseline = float(user_means.get(int(user_id), self.global_mean)) if user_means else 0.0
+        mean_val = self._lookup_user_mean(int(user_id))
+        baseline = mean_val if mean_val is not None else 0.0
 
         if movie_ids is None:
             raw_scores = baseline + np.dot(self.movie_factors, u_vec)
@@ -139,16 +194,17 @@ class CollaborativeModelBundle:
 
         Returns (predictions_clipped, known_mask) where unknown pairs fall back to global_mean.
         """
-        user_map = self._get_user_index_map()
         movie_map = self._get_movie_index_map()
-        user_means = getattr(self, "user_means", None)
 
         u_arr = np.asarray(user_ids, dtype=np.int64)
         m_arr = np.asarray(movie_ids, dtype=np.int64)
         n = len(u_arr)
         preds = np.full(n, float(self.global_mean), dtype=np.float32)
 
-        u_idx = np.array([user_map.get(int(u), -1) for u in u_arr], dtype=np.int64)
+        u_idx = np.array(
+            [row if (row := self._lookup_user_row(int(u))) is not None else -1 for u in u_arr],
+            dtype=np.int64,
+        )
         m_idx = np.array([movie_map.get(int(m), -1) for m in m_arr], dtype=np.int64)
         known_mask = (u_idx >= 0) & (m_idx >= 0)
 
@@ -156,9 +212,13 @@ class CollaborativeModelBundle:
             ku = u_idx[known_mask]
             km = m_idx[known_mask]
             dots = np.einsum("ij,ij->i", self.user_factors[ku], self.movie_factors[km])
-            if user_means:
+            has_means = getattr(self, "_compact_user_means", None) is not None or bool(getattr(self, "user_means", None))
+            if has_means:
                 baselines = np.array(
-                    [float(user_means.get(int(u), self.global_mean)) for u in u_arr[known_mask]],
+                    [
+                        mean if (mean := self._lookup_user_mean(int(u))) is not None else self.global_mean
+                        for u in u_arr[known_mask]
+                    ],
                     dtype=np.float32,
                 )
             else:
@@ -296,7 +356,28 @@ def save_collaborative_artifacts(bundle: CollaborativeModelBundle, paths: Collab
     return output_paths
 
 
-def load_collaborative_bundle(path: Path | None = None) -> CollaborativeModelBundle:
-    """Load saved collaborative model bundle."""
+def load_collaborative_bundle(
+    path: Path | None = None,
+    *,
+    mmap_factors: bool = False,
+    for_inference: bool = False,
+) -> CollaborativeModelBundle:
+    """Load saved collaborative model bundle, optionally memory-mapping factor arrays."""
     bundle_path = path or default_collaborative_artifact_paths().mappings_path
-    return joblib.load(bundle_path)
+    bundle: CollaborativeModelBundle = joblib.load(bundle_path)
+    if mmap_factors or for_inference:
+        uf_path = bundle_path.parent / "user_factors.npy"
+        mf_path = bundle_path.parent / "movie_factors.npy"
+        if uf_path.exists():
+            uf_mmap = np.load(uf_path, mmap_mode="r")
+            if uf_mmap.shape == bundle.user_factors.shape:
+                bundle.user_factors = uf_mmap
+        if mf_path.exists():
+            mf_mmap = np.load(mf_path, mmap_mode="r")
+            if mf_mmap.shape == bundle.movie_factors.shape:
+                bundle.movie_factors = mf_mmap
+    if for_inference:
+        bundle.compact_for_inference()
+    else:
+        gc.collect()
+    return bundle
