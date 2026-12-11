@@ -4,9 +4,41 @@ env/
 .env
 .env.*
 
-datasets/
+# Ignore large raw datasets and runtime stores, while keeping processed_movies.pkl for serving
+datasets/*
+!datasets/processed/
+datasets/processed/*
+!datasets/processed/processed_movies.pkl
+!datasets/processed/README.md
+
 artifacts/
-models/
+models_backup_phase1/
+
+# Allow production model artifacts; keep staging and temporary files ignored
+models/*
+!models/collaborative/
+models/collaborative/*
+!models/collaborative/collaborative_bundle.pkl
+!models/collaborative/svd_model.pkl
+!models/collaborative/movie_factors.npy
+!models/collaborative/user_factors.npy
+!models/collaborative/README.md
+!models/content/
+models/content/*
+!models/content/movie_vectors.npz
+!models/content/nearest_neighbors.pkl
+!models/content/README.md
+!models/hybrid/
+models/hybrid/*
+!models/hybrid/hybrid_model.pkl
+!models/hybrid/README.md
+!models/registry/
+!models/registry/registry_manifest.json
+!models/vectorizers/
+models/vectorizers/*
+!models/vectorizers/tfidf_vectorizer.pkl
+!models/vectorizers/README.md
+
 logs/*.log
 
 __pycache__/

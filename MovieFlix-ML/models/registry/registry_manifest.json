@@ -1,0 +1,105 @@
+{
+  "stages": {
+    "Production": "hybrid-v2",
+    "Staging": "hybrid-v2"
+  },
+  "versions": {
+    "collaborative-v1": {
+      "artifacts": [
+        "models/collaborative/svd_model.pkl",
+        "models/collaborative/movie_factors.npy",
+        "models/collaborative/user_factors.npy",
+        "models/collaborative/collaborative_bundle.pkl"
+      ],
+      "metadata": {
+        "created_at_utc": "2026-08-08T12:12:04.273044+00:00",
+        "dataset_version": "v11",
+        "git_commit": "cb36f00",
+        "hyperparameters": {
+          "movies_count": 53712,
+          "n_components": 32,
+          "users_count": 283228
+        },
+        "metrics": {},
+        "model_name": "collaborative_svd",
+        "python_version": "3.13.14",
+        "system_platform": "Windows-11-10.0.26200-SP0"
+      },
+      "stage": "Staging",
+      "version_id": "collaborative-v1"
+    },
+    "content-v1": {
+      "artifacts": [
+        "models/vectorizers/tfidf_vectorizer.pkl",
+        "models/content/movie_vectors.npz",
+        "models/content/nearest_neighbors.pkl"
+      ],
+      "metadata": {
+        "created_at_utc": "2026-08-08T12:10:35.922204+00:00",
+        "dataset_version": "v11",
+        "git_commit": "cb36f00",
+        "hyperparameters": {
+          "max_features": 120000,
+          "min_df": 2,
+          "n_neighbors": 31
+        },
+        "metrics": {},
+        "model_name": "content_tfidf_nn",
+        "python_version": "3.13.14",
+        "system_platform": "Windows-11-10.0.26200-SP0"
+      },
+      "stage": "Staging",
+      "version_id": "content-v1"
+    },
+    "hybrid-v1": {
+      "artifacts": [
+        "models/hybrid/hybrid_model.pkl"
+      ],
+      "metadata": {
+        "created_at_utc": "2026-08-08T12:12:32.103760+00:00",
+        "dataset_version": "v11",
+        "git_commit": "cb36f00",
+        "hyperparameters": {
+          "collaborative": 0.25,
+          "content": 0.5,
+          "freshness": 0.1,
+          "popularity": 0.15
+        },
+        "metrics": {},
+        "model_name": "weighted_hybrid",
+        "python_version": "3.13.14",
+        "system_platform": "Windows-11-10.0.26200-SP0"
+      },
+      "stage": "Archived",
+      "version_id": "hybrid-v1"
+    },
+    "hybrid-v2": {
+      "artifacts": [
+        "models/collaborative/collaborative_bundle.pkl",
+        "models/hybrid/hybrid_model.pkl"
+      ],
+      "metadata": {
+        "created_at_utc": "2026-12-08T07:47:29.381054+00:00",
+        "dataset_version": "v11",
+        "git_commit": "cb36f00",
+        "hyperparameters": {
+          "collaborative": 0.45,
+          "content": 0.35,
+          "freshness": 0.1,
+          "popularity": 0.1
+        },
+        "metrics": {
+          "mae": 0.7265603657552852,
+          "ndcg_at_10": 0.03432794793262044,
+          "recall_at_10": 0.04796615044485227,
+          "rmse": 0.9546676138827906
+        },
+        "model_name": "weighted_hybrid_mean_centered_svd",
+        "python_version": "3.13.14",
+        "system_platform": "Windows-11-10.0.26300-SP0"
+      },
+      "stage": "Production",
+      "version_id": "hybrid-v2"
+    }
+  }
+}

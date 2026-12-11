@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -24,13 +23,23 @@ class ModelRegistry:
         if not self.manifest_path.exists():
             save_json_metadata({"versions": {}, "stages": {"Production": None, "Staging": None}}, self.manifest_path)
 
+    @staticmethod
+    def _normalize_artifact_path(artifact_path: str) -> str:
+        """Convert local paths inside the ML project root to portable relative POSIX paths."""
+        candidate = Path(artifact_path)
+        try:
+            return candidate.resolve().relative_to(CONFIG.root_dir.resolve()).as_posix()
+        except ValueError:
+            return artifact_path.replace("\\", "/")
+
     def register_version(self, version_id: str, metadata: dict[str, Any], artifacts: list[str]) -> None:
         """Register a new trained model version with metadata and artifact links."""
         manifest = load_json_metadata(self.manifest_path)
+        normalized_artifacts = [self._normalize_artifact_path(path) for path in artifacts]
         manifest["versions"][version_id] = {
             "version_id": version_id,
             "metadata": metadata,
-            "artifacts": artifacts,
+            "artifacts": normalized_artifacts,
             "stage": "Staging",
         }
         manifest["stages"]["Staging"] = version_id

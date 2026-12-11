@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 import joblib
-import numpy as np
 import pandas as pd
 from scipy.sparse import csr_matrix, load_npz, save_npz
+
 from utils.logger import LOGGER
 
 
@@ -64,11 +65,19 @@ def load_sparse_matrix(path: str | Path) -> csr_matrix:
 
 
 def save_model_artifact(obj: object, path: str | Path) -> Path:
-    """Save binary model artifact using joblib."""
+    """Save binary model artifact atomically using joblib and verify non-empty output."""
     output_path = Path(path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(obj, output_path)
-    LOGGER.info(f"Saved model artifact to {output_path}")
+    tmp_path = output_path.with_suffix(f"{output_path.suffix}.tmp")
+    try:
+        joblib.dump(obj, tmp_path)
+        if not tmp_path.exists() or tmp_path.stat().st_size == 0:
+            raise OSError(f"Serialized model artifact is empty: {output_path}")
+        os.replace(tmp_path, output_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+    LOGGER.info(f"Saved model artifact to {output_path} ({output_path.stat().st_size} bytes)")
     return output_path
 
 
